@@ -10,7 +10,7 @@ export async function registrar(req, res) {
 }
 
 export async function listar(req, res) {
-  enviar(res, 200, await servicio.listarRecientes());
+  enviar(res, 200, await servicio.listarRecientes(req.query.usuario_id, req.query.periodo));
 }
 
 export async function usuariosPagables(req, res) {

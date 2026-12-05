@@ -75,7 +75,8 @@ export async function bloquear(cliente, id) {
     `SELECT m.id, m.usuario_id, m.tipo, m.valor::float8 AS valor,
             (m.fecha_fin - CURRENT_DATE) AS dias_restantes,
             to_char(GREATEST(m.fecha_fin + 1, CURRENT_DATE), 'YYYY-MM-DD') AS inicio_nuevo_periodo,
-            (SELECT nombre FROM personas WHERE id = m.usuario_id) AS usuario_nombre
+            (SELECT nombre FROM personas WHERE id = m.usuario_id) AS usuario_nombre,
+            (SELECT estado FROM personas WHERE id = m.usuario_id) AS usuario_estado
        FROM membresias m
       WHERE m.id = $1
         FOR UPDATE`,

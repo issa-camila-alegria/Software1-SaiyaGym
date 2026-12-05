@@ -4,7 +4,11 @@ import * as usuarios from "../repositories/usuarios.repository.js";
 import {
   CONCEPTO_POR_DEFECTO,
   PATRON_PERIODO as patronPeriodo,
+  PATRON_CONCEPTO,
+  PERIODO_ANIO_MINIMO,
+  PERIODO_MESES_FUTUROS,
   VALOR_MAXIMO,
+  VALOR_MAXIMO_NEGOCIO,
 } from "../config/reglas.js";
 import { AppError, leerId } from "../utils/AppError.js";
 
@@ -18,6 +22,15 @@ function periodoActual() {
   const hoy = new Date();
   return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}`;
 }
+
+/** Último período permitido: el mes actual más PERIODO_MESES_FUTUROS meses. */
+function periodoMaximo() {
+  const f = new Date();
+  f.setMonth(f.getMonth() + PERIODO_MESES_FUTUROS, 1);
+  return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, "0")}`;
+}
+
+const conPuntos = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 
 /** Convierte el valor recibido en número con máximo 2 decimales; null si no es válido. */
 function leerValor(crudo) {
@@ -68,11 +81,29 @@ function leerDatosCobro(cuerpo, { esCobro = false } = {}) {
     );
   }
 
+  if (!PATRON_CONCEPTO.test(concepto)) {
+    throw new AppError(
+      400,
+      "CONCEPTO_INVALIDO",
+      "El concepto solo puede tener letras, números, espacios y los signos . , - / ( ).",
+      ["concepto"]
+    );
+  }
+
   if (!patronPeriodo.test(periodo)) {
     throw new AppError(
       400,
       "PERIODO_INVALIDO",
       "El período debe tener el formato AAAA-MM (por ejemplo 2026-10).",
+      ["periodo"]
+    );
+  }
+
+  if (periodo < `${PERIODO_ANIO_MINIMO}-01` || periodo > periodoMaximo()) {
+    throw new AppError(
+      400,
+      "PERIODO_FUERA_DE_RANGO",
+      `El período debe estar entre ${PERIODO_ANIO_MINIMO}-01 y ${periodoMaximo()}.`,
       ["periodo"]
     );
   }
@@ -97,11 +128,20 @@ function leerDatosCobro(cuerpo, { esCobro = false } = {}) {
     );
   }
 
+  if (valor > VALOR_MAXIMO_NEGOCIO) {
+    throw new AppError(
+      400,
+      "VALOR_INVALIDO",
+      `El valor del ${esCobro ? "cobro" : "pago"} no puede superar $${conPuntos(VALOR_MAXIMO_NEGOCIO)}.`,
+      ["valor"]
+    );
+  }
+
   return { usuarioId, concepto, periodo, valor };
 }
 
-/** El usuario debe existir y ser del gimnasio (rol "usuario"). */
-async function exigirUsuarioQuePaga(usuarioId) {
+/** El usuario debe existir y ser del gimnasio (rol "usuario"); para registrar o cobrar también debe estar Activo. */
+async function exigirUsuarioQuePaga(usuarioId, accion = null) {
   const usuario = await usuarios.obtenerPorId(usuarioId);
 
   if (!usuario) {
@@ -119,13 +159,22 @@ async function exigirUsuarioQuePaga(usuarioId) {
     );
   }
 
+  if (accion && usuario.estado !== "Activo") {
+    throw new AppError(
+      409,
+      "USUARIO_INACTIVO",
+      `${usuario.nombre} está inactivo. Actívalo antes de ${accion}.`,
+      ["usuario_id"]
+    );
+  }
+
   return usuario;
 }
 
 // E3-HU1: el administrador registra el pago de un usuario.
 export async function registrar(cuerpo, administrador) {
   const { usuarioId, concepto, periodo, valor } = leerDatosCobro(cuerpo);
-  const usuario = await exigirUsuarioQuePaga(usuarioId);
+  const usuario = await exigirUsuarioQuePaga(usuarioId, "registrarle un pago");
 
   const yaPagada = () =>
     new AppError(
@@ -158,6 +207,16 @@ export async function registrar(cuerpo, administrador) {
       } else if (obligacion.estado === "Pagada") {
         throw yaPagada();
       } else {
+        // El pago debe cubrir el cobro completo: un pago menor no puede dejar la deuda en cero.
+        if (Number(obligacion.valor) !== Number(valor)) {
+          throw new AppError(
+            409,
+            "PAGO_VALOR_DISTINTO",
+            `El valor ingresado (${valor}) no coincide con el cobro pendiente de "${obligacion.concepto}" del período ${periodo} (${obligacion.valor}). Registra el valor completo del cobro.`,
+            ["valor"]
+          );
+        }
+
         obligacionId = obligacion.id;
         await repositorio.marcarObligacionPagada(cliente, obligacionId);
       }
@@ -180,9 +239,25 @@ export async function registrar(cuerpo, administrador) {
   }
 }
 
-/** Últimos pagos registrados (vista del administrador). */
-export async function listarRecientes() {
-  return repositorio.listarRecientes();
+/** Últimos pagos registrados (vista del administrador); se puede filtrar por usuario y por período. */
+export async function listarRecientes(usuarioIdCrudo, periodoCrudo) {
+  let usuarioId = null;
+  const periodo = String(periodoCrudo ?? "").trim();
+
+  if (!vacio(usuarioIdCrudo)) {
+    usuarioId = (await exigirUsuarioQuePaga(leerId(usuarioIdCrudo, "usuario"))).id;
+  }
+
+  if (periodo && !patronPeriodo.test(periodo)) {
+    throw new AppError(
+      400,
+      "PERIODO_INVALIDO",
+      "El período debe tener el formato AAAA-MM (por ejemplo 2026-10).",
+      ["periodo"]
+    );
+  }
+
+  return repositorio.listarRecientes(50, usuarioId, periodo || null);
 }
 
 // E3-HU2: el usuario consulta SU historial (el id sale de la sesión).
@@ -222,7 +297,7 @@ function resumirPendientes(pendientes) {
 /** El administrador genera un cobro pendiente para un usuario (ej. la mensualidad del mes). */
 export async function generarCobro(cuerpo) {
   const { usuarioId, concepto, periodo, valor } = leerDatosCobro(cuerpo, { esCobro: true });
-  const usuario = await exigirUsuarioQuePaga(usuarioId);
+  const usuario = await exigirUsuarioQuePaga(usuarioId, "generarle un cobro");
 
   try {
     return await conTransaccion(async (cliente) => {
@@ -308,9 +383,10 @@ export async function consultarMisPendientes(usuarioIdCrudo) {
  */
 export async function actualizarEstado(idCrudo, cuerpo, administrador) {
   const id = leerId(idCrudo, "id del cobro");
-  const estado = String(cuerpo?.estado ?? "").trim();
+  const estadoCrudo = String(cuerpo?.estado ?? "").trim().toLowerCase();
+  const estado = ["Pagada", "Pendiente"].find((e) => e.toLowerCase() === estadoCrudo) ?? "";
 
-  if (!["Pagada", "Pendiente"].includes(estado)) {
+  if (!estado) {
     throw new AppError(
       400,
       "ESTADO_INVALIDO",

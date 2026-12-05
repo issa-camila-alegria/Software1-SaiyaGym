@@ -8,6 +8,9 @@ import {
   FILTROS_VENCIMIENTO,
   MESES_POR_TIPO,
   VALOR_MAXIMO,
+  VALOR_MAXIMO_NEGOCIO,
+  INICIO_DIAS_ATRAS,
+  INICIO_DIAS_ADELANTE,
 } from "../config/reglas.js";
 import { AppError, leerId } from "../utils/AppError.js";
 
@@ -37,13 +40,24 @@ function leerValorMembresia(crudo) {
     );
   }
 
+  if (valor > VALOR_MAXIMO_NEGOCIO) {
+    throw new AppError(
+      400,
+      "VALOR_INVALIDO",
+      `El valor de la membresía no puede superar $${String(VALOR_MAXIMO_NEGOCIO).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}.`,
+      ["valor"]
+    );
+  }
+
   return valor;
 }
 
 function leerTipo(crudo) {
   const tipo = String(crudo ?? "").trim();
 
-  if (!Object.hasOwn(MESES_POR_TIPO, tipo)) {
+  const canonico = Object.keys(MESES_POR_TIPO).find((t) => t.toLowerCase() === tipo.toLowerCase());
+
+  if (!canonico) {
     throw new AppError(
       400,
       "TIPO_INVALIDO",
@@ -52,7 +66,7 @@ function leerTipo(crudo) {
     );
   }
 
-  return tipo;
+  return canonico;
 }
 
 /** Fecha AAAA-MM-DD que exista de verdad (rechaza 2026-02-31). */
@@ -72,6 +86,20 @@ function leerFecha(crudo) {
       400,
       "FECHA_INVALIDA",
       "La fecha de inicio debe tener el formato AAAA-MM-DD y ser una fecha real.",
+      ["fecha_inicio"]
+    );
+  }
+
+  const hoy = Date.parse(
+    `${new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(new Date())}T00:00:00Z`
+  );
+  const diferencia = Math.round((fecha.getTime() - hoy) / 86400000);
+
+  if (diferencia < -INICIO_DIAS_ATRAS || diferencia > INICIO_DIAS_ADELANTE) {
+    throw new AppError(
+      400,
+      "FECHA_INVALIDA",
+      `La fecha de inicio no puede ser más de ${INICIO_DIAS_ATRAS} días anterior ni más de ${INICIO_DIAS_ADELANTE} días posterior a hoy.`,
       ["fecha_inicio"]
     );
   }
@@ -258,6 +286,14 @@ export async function renovar(idCrudo, cuerpo, administrador) {
       );
     }
 
+    if (actual.usuario_estado !== "Activo") {
+      throw new AppError(
+        409,
+        "USUARIO_INACTIVO",
+        `${actual.usuario_nombre} está inactivo. Actívalo antes de renovar su membresía.`
+      );
+    }
+
     if (actual.dias_restantes > DIAS_PARA_RENOVAR) {
       throw new AppError(
         409,
@@ -316,7 +352,7 @@ export async function consultarVencimientos(diasCrudo, filtroCrudo) {
     dias = Number(texto);
   }
 
-  const filtro = vacio(filtroCrudo) ? "proximas" : String(filtroCrudo).trim();
+  const filtro = vacio(filtroCrudo) ? "proximas" : String(filtroCrudo).trim().toLowerCase();
 
   if (!FILTROS_VENCIMIENTO.includes(filtro)) {
     throw new AppError(

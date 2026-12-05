@@ -103,6 +103,24 @@ function evaluarMembresia(membresia) {
   return { permitido: ESTADOS_VIGENTES.includes(membresia.estado) };
 }
 
+/** Aviso de vencimiento cercano al registrar la asistencia (membresía «Próxima a vencer»). */
+function avisoVencimiento(membresia) {
+  if (membresia?.estado !== "Próxima a vencer") return null;
+
+  const cuando = membresia.dias_restantes === 0 ? "hoy" : `en ${dias(membresia.dias_restantes)}`;
+  return `Tu membresía vence el ${formatearFecha(membresia.fecha_fin)} (${cuando}). Renuévala en la recepción.`;
+}
+
+/** Si la racha está en riesgo pero la membresía no permite registrar, el aviso lo dice. */
+function avisarMembresia(racha, evaluacion) {
+  if (racha.estado !== "En riesgo" || evaluacion.permitido) return racha;
+
+  return {
+    ...racha,
+    mensaje: `Tu racha es de ${dias(racha.actual)}, pero tu membresía no está vigente. Renuévala en la recepción para poder registrar tu asistencia y mantenerla.`,
+  };
+}
+
 // E5-HU2 y E5-HU3 (+HU4): historial, racha y si hoy se puede registrar.
 export async function consultarMia(usuarioId) {
   const [lista, total, hoy, tramos, membresia, fechaHoy] = await Promise.all([
@@ -122,7 +140,7 @@ export async function consultarMia(usuarioId) {
     asistencias: lista,
     total,
     hoy,
-    racha: armarRacha(tramos),
+    racha: avisarMembresia(armarRacha(tramos), evaluacion),
     puede_registrar: puedeRegistrar,
     motivo: hoy
       ? `Ya registraste tu asistencia de hoy a las ${hoy.hora}.`
@@ -134,12 +152,18 @@ export async function consultarMia(usuarioId) {
 
 // E5-HU3 / E5-HU4: solo la racha.
 export async function consultarRacha(usuarioId) {
-  return armarRacha(await repositorio.tramos(usuarioId));
+  const [tramos, membresia] = await Promise.all([
+    repositorio.tramos(usuarioId),
+    membresias.obtenerPorUsuario(usuarioId),
+  ]);
+
+  return avisarMembresia(armarRacha(tramos), evaluarMembresia(membresia));
 }
 
 // E5-HU1: registrar la asistencia de hoy (y devolver la racha ya actualizada).
 export async function registrar(usuarioId) {
-  const evaluacion = evaluarMembresia(await membresias.obtenerPorUsuario(usuarioId));
+  const membresia = await membresias.obtenerPorUsuario(usuarioId);
+  const evaluacion = evaluarMembresia(membresia);
 
   if (!evaluacion.permitido) {
     throw new AppError(409, evaluacion.codigo, evaluacion.motivo);
@@ -157,5 +181,5 @@ export async function registrar(usuarioId) {
     );
   }
 
-  return { asistencia, racha: armarRacha(await repositorio.tramos(usuarioId)) };
+  return { asistencia, racha: armarRacha(await repositorio.tramos(usuarioId)), aviso: avisoVencimiento(membresia) };
 }

@@ -78,6 +78,20 @@ export const RUTINA = {
 /** NUMERIC(12,2): el valor más grande que cabe en la base de datos. */
 export const VALOR_MAXIMO = 9999999999.99;
 export const CONCEPTO_POR_DEFECTO = "Mensualidad";
+
+/** Tope de un pago, cobro o membresía en pesos (menor que el límite técnico de la base de datos). */
+export const VALOR_MAXIMO_NEGOCIO = 50000000;
+
+/** Un concepto empieza con letra o número y solo usa letras, números, espacios y . , - / ( ) */
+export const PATRON_CONCEPTO = /^[\p{L}\p{N}][\p{L}\p{N} .,\-/()]*$/u;
+
+/** Los períodos van desde este año hasta este número de meses después del mes actual. */
+export const PERIODO_ANIO_MINIMO = 2020;
+export const PERIODO_MESES_FUTUROS = 12;
+
+/** La fecha de inicio de una membresía puede ir hasta estos días atrás o adelante de hoy. */
+export const INICIO_DIAS_ATRAS = 30;
+export const INICIO_DIAS_ADELANTE = 365;
 export const PATRON_PERIODO = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 // ------------------------------------------------------------- Membresías

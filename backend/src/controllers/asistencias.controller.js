@@ -26,6 +26,6 @@ export async function registrar(req, res) {
   const resultado = await servicio.registrar(req.usuario.id);
 
   enviar(res, 201, resultado, {
-    mensaje: `Asistencia registrada correctamente a las ${resultado.asistencia.hora}. ${resultado.racha.mensaje}`,
+    mensaje: `Asistencia registrada correctamente a las ${resultado.asistencia.hora}. ${resultado.racha.mensaje}${resultado.aviso ? ` ${resultado.aviso}` : ""}`,
   });
 }

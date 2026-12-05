@@ -20,7 +20,7 @@ export async function obtenerObligacionBloqueada(cliente, usuarioId, concepto, p
   const { rows } = await cliente.query(
     `SELECT id, usuario_id, concepto, periodo, valor::float8 AS valor, estado
        FROM obligaciones
-      WHERE usuario_id = $1 AND concepto = $2 AND periodo = $3
+      WHERE usuario_id = $1 AND lower(concepto) = lower($2) AND periodo = $3
         FOR UPDATE`,
     [usuarioId, concepto, periodo]
   );
@@ -83,10 +83,13 @@ export async function listarPorUsuario(usuarioId, periodo) {
 }
 
 /** Últimos pagos registrados (vista del administrador). */
-export async function listarRecientes(limite = 50) {
+export async function listarRecientes(limite = 50, usuarioId = null, periodo = null) {
   const { rows } = await pool.query(
-    `${SELECT_PAGO} ORDER BY p.fecha_pago DESC, p.id DESC LIMIT $1`,
-    [limite]
+    `${SELECT_PAGO}
+      WHERE ($2::int IS NULL OR p.usuario_id = $2::int)
+        AND ($3::text IS NULL OR o.periodo = $3::text)
+      ORDER BY p.fecha_pago DESC, p.id DESC LIMIT $1`,
+    [limite, usuarioId, periodo]
   );
 
   return rows;
